@@ -1247,7 +1247,41 @@ function hasMeiVariant(c){return CATALOG.some(x=>x.operadora===c.operadora&&(x.t
 /* A tabela de porte 1 vida é única (não tem versão MEI x Não-MEI) e vale para
    os DOIS contratos — como não existe variante MEI dela, hasMeiVariant() é
    false e ela passa no filtro qualquer que seja o seletor. */
-function meiOk(c){return (!!c.mei===meiMode) || !hasMeiVariant(c);}
+/* Indices do MEI, montados uma vez no boot: `meiOk` roda por plano a cada
+   render e um CATALOG.some() aqui custaria uma varredura de 6 mil entradas. */
+let MEI_PROD=null, MEI_PORTE=null;
+/* chave da PRAÇA, sem porte: o Infinity não tem tabela MEI em porte nenhum,
+   e se a chave levasse o porte ele voltaria a aparecer pelas entradas de
+   30-99, onde nenhum produto tem MEI e a regra de tabela única vale. */
+const _mkey=c=>[c.operadora,c.praca||'',c.tipo||'Empresarial',c.categoria||'Geral'].join('|');
+function buildMeiIdx(){
+  MEI_PROD=new Set(); MEI_PORTE=new Set();
+  CATALOG.forEach(c=>{if(c.mei){MEI_PROD.add(_mkey(c)+'|'+c.plano); MEI_PORTE.add(_mkey(c));}});
+}
+/* "Este produto não é vendido ao MEI."
+   Lido da estrutura do catálogo, sem citar nome de produto: se a praça+porte
+   TEM tabela MEI para outros produtos e este não tem nenhuma, então ele ficou
+   de fora da tabela MEI de propósito — é o caso de Infinity, Diamante e
+   Diamante Max nas 9 praças NDI (reportado em 26/11).
+   ⚠️ Isto é o oposto da regra de "tabela única": nas praças sem nenhuma tabela
+   MEI, `MEI_PORTE` não tem a praça e tudo continua passando — inclusive o
+   porte de 1 vida, que não tem tabela MEI em praça alguma. A comparação é por
+   PRODUTO (plano), não por acomodação: em Mogi falta a linha MEI do Smart
+   Prime Apartamento/Completa e isso é buraco de carga, que continua caindo na
+   tabela não-MEI.
+   Só Hapvida: a base de concorrente vem de comparativo avulso, onde a ausência
+   de uma tabela não prova nada. */
+function naoVendeMei(c){
+  if(c.operadora!=='Hapvida')return false;
+  if(!MEI_PROD)buildMeiIdx();
+  const k=_mkey(c);
+  return MEI_PORTE.has(k) && !MEI_PROD.has(k+'|'+c.plano);
+}
+function meiOk(c){
+  if(!!c.mei===meiMode)return true;
+  if(meiMode&&naoVendeMei(c))return false;
+  return !hasMeiVariant(c);
+}
 function tipoOk(c){return !!prodSel[c.tipo||'Empresarial'];}
 function pracaOk(c){return (c.praca||'SP / RMSP')===pracaSel;}
 function plansOf(opKey){return CATALOG.filter(c=>c.operadora===opKey && c.categoria===categoria && pracaOk(c) && tipoOk(c) && meiOk(c) && contratOk(c));}
@@ -1567,9 +1601,17 @@ function buildMeiChips(){
      "não se aplica" como "não vende para MEI" e veio perguntar — é o oposto:
      vende, e pelo mesmo preço. O "não se aplica" fica só para o outro motivo,
      o de o SEGMENTO escolhido não ter plano afetado pelo filtro. */
+  /* Sem isto o vendedor procura o Infinity na lista, não acha e abre chamado.
+     Lista os produtos que a praça vende mas que não têm tabela MEI. */
+  const fora=meiMode?[...new Set(CATALOG.filter(c=>(c.praca||'SP / RMSP')===pracaSel
+      &&tipoOk(c)&&contratOk(c)&&!c.mei&&naoVendeMei(c)).map(c=>c.plano))].sort():[];
+  const notaFora=fora.length?`<span class="mei-nota" style="background:#fff7ed;border-color:#fed7aa;color:#9a3412"`
+      +` title="Estes produtos não têm tabela MEI em ${pracaSel} — a operadora não os comercializa nesse contrato.`
+      +` Para cotá-los, troque o contrato para Não-MEI.">`
+      +`${fora.join(', ')}: sem tabela MEI</span>`:'';
   el.innerHTML=opts.map(([v,l])=>`<div class="chip ${inerte?'inerte':(meiMode===v?'active':'')}" data-mei="${v}">${l}</div>`).join('')
     +(semMei?`<span class="mei-nota" title="${tip}">Tabela única — serve para MEI e Não-MEI</span>`
-            :(inerte?notaInerte():''));
+            :(inerte?notaInerte():''))+notaFora;
   if(!inerte) el.querySelectorAll('[data-mei]').forEach(e=>e.onclick=()=>setMei(e.dataset.mei==='true'));
 }
 function setMei(v){
