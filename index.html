@@ -1313,8 +1313,17 @@ function segLabel(s){return s.includes('Sem')?'Sem coparticipação':(s.includes
    Condição comercial NDI SP – PPO, vigente 01/09/2026: Premium 900 e Infinity 1000
    caíram de 3 e 5 vidas para 2 vidas NA MESMA CATEGORIA — o comunicado veda
    explicitamente 1 vida no Premium 900 + 1 no Infinity para fechar o mínimo.
-   Premium 900 Care segue na regra antiga (2 vidas somando o contrato). */
-const MIN_VIDAS={'900':{n:2,base:'categoria'},'Infinity':{n:2,base:'categoria'}};
+   Premium 900 Care segue na regra antiga (2 vidas somando o contrato).
+   14/12/2026: DIAMANTE e DIAMANTE MAX entram na mesma regra (reportado: a regra
+   de vendas desses produtos não aparecia). São o topo da LINHA METAIS e, como o
+   Premium 900 e o Infinity, não têm tabela de 1 vida em praça alguma — antes o
+   vendedor só via "requer 2–29 vidas", que soa como restrição de tamanho e não
+   como a condição comercial que é.
+   A chave é o `plano`, não o `label`: as variantes "+ Odonto" compartilham o
+   mesmo plano ('Diamante', 'Diamante Max', '900', 'Infinity'), então entram
+   junto sem precisar de linha própria. */
+const MIN_VIDAS={'900':{n:2,base:'categoria'},'Infinity':{n:2,base:'categoria'},
+                 'Diamante':{n:2,base:'categoria'},'Diamante Max':{n:2,base:'categoria'}};
 /* 08/09/2026: o Premium 900 Care ganhou tabela de 1 vida (18 entradas de porte
    1-1 nas 9 praças NDI), então saiu do MIN_VIDAS — não exige mais mínimo algum.
    Premium 900 e Infinity seguem exigindo 2 vidas na mesma categoria porque
@@ -1520,10 +1529,17 @@ function slotBlock(ci,si,x,v){
       &&c.acomodacao===x.acom&&c.coparticipacao===x.seg
       &&pracaOk(c)&&tipoOk(c)&&meiOk(c)&&contratOk(c)&&vidasOk(c));
     const cMin=todos.find(c=>minRegra(c));
-    if(mv&&cMin&&minQtd(cMin)<mv&&todos.some(c=>vidasOk(c))){
+    /* O `todos.some(vidasOk)` existe para não culpar o mínimo comercial quando
+       o problema é o PORTE (ex.: 100 vidas numa tabela 2–29). Mas os produtos
+       com mínimo — Premium 900, Infinity, Diamante e Diamante Max — não têm
+       tabela de 1 vida em praça alguma, então com 1 vida a célula dizia
+       "requer 2–29 vidas" e engolia a condição comercial, enquanto o aviso em
+       caixa já a mostrava. Com `totVidas()<mv` os dois passam a dizer o mesmo.
+       Acima do mínimo nada muda: lá minQtd>=mv e este ramo nem é avaliado. */
+    if(mv&&cMin&&minQtd(cMin)<mv&&(todos.some(c=>vidasOk(c))||totVidas()<mv)){
       if(minBase(cMin)==='categoria'){
         disp='mín. '+mv+' vidas neste plano';
-        tip=`Condição comercial NDI SP – PPO (vigente 01/09/2026): ${x.plano} exige no mínimo ${mv} vidas na MESMA categoria de plano — hoje há ${minQtd(cMin)}. Não vale compor 1 vida no Premium 900 com 1 no Infinity 1000 para atingir o mínimo.`;
+        tip=`Condição comercial NDI SP – PPO (vigente 01/09/2026): ${x.plano} exige no mínimo ${mv} vidas na MESMA categoria de plano — hoje há ${minQtd(cMin)}. Não vale compor 1 vida num produto com 1 em outro (Premium 900, Infinity 1000, Diamante e Diamante Max) para atingir o mínimo.`;
       } else {
         disp='mínimo de '+mv+' vidas';
         tip=`O produto ${x.plano} exige contrato com no mínimo ${mv} vida${mv>1?'s':''}. O mínimo considera o TOTAL de vidas do contrato: se os demais produtos cotados somarem ${mv} ou mais vidas, ele pode ser incluído.`;
@@ -1757,7 +1773,7 @@ function calcResult(){
     if(tv>0&&pend.length){
       msg='<div class="vidas-warn" style="display:block">'+pend.map(p=>{
         if(p.mv&&p.qtd<p.mv)return p.base==='categoria'
-          ? `⚠ <b>${p.plano}</b> exige no mínimo <b>${p.mv} vidas na mesma categoria de plano</b> — há ${p.qtd}. Não vale compor 1 vida no Premium 900 com 1 no Infinity 1000 <span style="opacity:.8">(condição NDI SP – PPO, vigente 01/09/2026)</span>.`
+          ? `⚠ <b>${p.plano}</b> exige no mínimo <b>${p.mv} vidas na mesma categoria de plano</b> — há ${p.qtd}. Não vale compor 1 vida num produto com 1 em outro (Premium 900, Infinity 1000, Diamante e Diamante Max) <span style="opacity:.8">(condição NDI SP – PPO, vigente 01/09/2026)</span>.`
           : `⚠ <b>${p.plano}</b> exige contrato com no mínimo <b>${p.mv} vida${p.mv>1?'s':''}</b> — o contrato informado tem ${tv}.`;
         if(p.ranges)return `⚠ <b>${p.plano}</b> (${p.acom}) só tem tabela em <b>${pracaSel}</b> para <b>${p.ranges} vidas</b> — o contrato informado tem ${tv}. Ajuste as vidas ou escolha outro produto.`;
         return `⚠ <b>${p.plano}</b> (${p.acom}) não tem tabela em <b>${pracaSel}</b> para esta configuração.`;
