@@ -1507,6 +1507,18 @@ function slotBlock(ci,si,x,v){
     const ranges=[...new Set(rr.map(c=>c.vmin+'–'+c.vmax))].join(' ou ');
     disp = ranges ? ('requer '+ranges+' vidas') : 'indisponível';
     const isOdo=/\+\s*Odonto/i.test(x.plano||'');
+    /* Existe a MESMA combinação na versão COM FRANQUIA, com tabela para estas
+       vidas? Em Brasília a enfermaria e o apartamento do Nosso Plano só existem
+       com franquia abaixo de 30 vidas — o "sem franquia" daquele porte era
+       duplicata com o mesmo preço e saiu em 04/11. Dizer só "requer 30–99
+       vidas" faz parecer restrição de tamanho, e o vendedor conclui que o
+       produto não serve; o que ele precisa é saber para onde ir. */
+    const semOdo=(x.plano||'').replace(/\s*\+\s*Odonto\s*$/i,'');
+    const frNome=/Franquia/i.test(x.plano||'')?null
+      :semOdo+' Franquia'+(isOdo?' + Odonto':'');
+    const temFranquia=!!frNome&&CATALOG.some(c=>c.operadora===op&&c.label===frNome
+      &&c.acomodacao===x.acom&&c.coparticipacao===x.seg
+      &&pracaOk(c)&&tipoOk(c)&&meiOk(c)&&contratOk(c)&&vidasOk(c));
     const cMin=todos.find(c=>minRegra(c));
     if(mv&&cMin&&minQtd(cMin)<mv&&todos.some(c=>vidasOk(c))){
       if(minBase(cMin)==='categoria'){
@@ -1516,6 +1528,15 @@ function slotBlock(ci,si,x,v){
         disp='mínimo de '+mv+' vidas';
         tip=`O produto ${x.plano} exige contrato com no mínimo ${mv} vida${mv>1?'s':''}. O mínimo considera o TOTAL de vidas do contrato: se os demais produtos cotados somarem ${mv} ou mais vidas, ele pode ser incluído.`;
       }
+    } else if(temFranquia){
+      /* vem ANTES do caso do Odonto: para "Nosso Plano + Odonto" a dica de lá
+         aponta para "Nosso Plano", que nesta praça também não tem tabela
+         abaixo de 30 vidas — mandaria o vendedor para outro beco. */
+      disp='só com franquia';
+      dica=`use "${frNome}"`;
+      tip=`Com ${totVidas()} vida(s), ${x.acom.toLowerCase()} de ${semOdo} em ${pracaSel} `
+        +`só existe COM FRANQUIA — a franquia incide nas internações. Sem franquia há tabela `
+        +`apenas para ${ranges} vidas. Selecione "${frNome}".`;
     } else if(isOdo){const base=x.plano.replace(/\s*\+\s*Odonto.*$/i,'');
       dica=`abaixo disso, use "${base}"`;
       tip=`O desconto na mensalidade médica por contratar o odonto junto só existe no porte PME (${ranges} vidas). Para menos vidas, use "${base}" — o preço do médico é o mesmo (o desconto, nesse porte, incide no plano odontológico, contratado à parte).`;}
