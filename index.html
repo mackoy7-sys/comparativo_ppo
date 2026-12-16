@@ -2031,7 +2031,10 @@ async function gerarFolder(){
   const ndHtml=ppoAny?folderNotreDame(cols):'';
   /* laboratórios DEPOIS dos hospitais (pedido do usuário em 16/10): o cliente
      olha primeiro onde interna e faz pronto-socorro, depois onde coleta exame. */
-  const labHtml=ppoAny?folderLabs(sel):'';
+  /* V4 2ª versão: a fonte é o Rede Full, que cobre TODOS os planos Hapvida
+     (inclusive a linha Metais), então a seção não é mais exclusiva do PPO e
+     recebe `cols` — a mesma lista de colunas da tabela de hospitais. */
+  const labHtml=await folderLabs(cols);
   const hapAny=sel.some(c=>c.operadora==='Hapvida'&&!isPPO(c)); // só produtos Hapvida contam — concorrentes não tiram a exclusividade PPO
   const mixed=ppoAny&&hapAny;
   let fdLogo,fdSub,fcls;
@@ -2464,68 +2467,64 @@ function folderNotreDame(cols){
   return out;
 }
 
-/* Laboratórios — "Conheça os destaques da Rede" do material NotreDame
-   (build_labs.py transcreve os dois PDFs, SP e RJ).
-
-   Entra junto dos outros quadros NotreDame, pelo mesmo gatilho: só quando há
-   produto NotreDame Saúde na cotação. A TABELA É A DO ESTADO COTADO — mandar
-   a rede do Rio para um cliente de São Paulo seria três páginas de ruído —, e
-   dentro dela as cidades da praça vêm primeiro, como já faz a seção de rede
-   hospitalar. As 9 praças com NotreDame são 8 de SP e 1 do RJ, então sempre
-   há tabela; se um dia entrar praça de outro UF, a seção simplesmente não sai.
-
-   As 5 colunas de produto são sempre as 5 do material, não só as cotadas — é
-   transcrição de quadro comercial, igual a "Diferenciais" logo acima, e o
-   vendedor usa para comparar com o que não foi cotado. */
-/* plano do cotador -> coluna do material de laboratório. Casa por `plano` e
-   não por `label`: o label ganhou a variante "(Adesão)" e quebraria o de-para. */
-const LAB_PLANO={'600':0,'700':1,'900':2,'900 Care':3,'Infinity':4};
-function folderLabs(sel){
-  const praca=(sel.find(isPPO)||{}).praca||'SP / RMSP';
-  const meta=LAB_PRACA[praca]; if(!meta)return '';
-  let lista=LAB[meta.uf]||[]; if(!lista.length)return '';
-  /* Só as colunas dos produtos COTADOS (pedido do usuário em 16/10). Antes
-     saíam as 5 do material; numa proposta de 3 produtos, 2 colunas eram de
-     plano que o cliente não está vendo. Dedupe mantendo a ordem do material,
-     porque o mesmo produto pode estar em duas opções (Enf e Apto). */
-  const idx=[...new Set(sel.filter(isPPO).map(c=>LAB_PLANO[c.plano])
-              .filter(i=>i!==undefined))].sort((a,b)=>a-b);
-  if(!idx.length)return '';
-  /* Com a coluna filtrada, linha sem NENHUM ✓ nos produtos cotados vira ruído
-     — some. Com as 5 colunas isso não se fazia, porque a tabela era a
-     transcrição do material; agora ela é a visão da proposta. */
-  const cobre=r=>idx.some(i=>r[2]&(1<<i));
-  const cid=new Set(meta.c);
-  lista=lista.filter(cobre);
-  const naPraca=lista.filter(r=>cid.has(r[0]));
-  /* Mesmo critério da seção de rede hospitalar (REDE_FULL.meta.min_praca): o
-     resto do estado só entra quando a praça tem POUCO laboratório próprio.
-     Sem isso, uma cotação de SP / RMSP (83 na praça) levava mais 55 do
-     interior — duas páginas a mais de lista que o cliente não vai usar. Já
-     Santos tem 4 e Americana 3: aí a lista do estado é o que salva a página. */
-  const MIN_LAB=15;
-  const noEstado=(naPraca.length<MIN_LAB)?lista.filter(r=>!cid.has(r[0])):[];
-  const ncol=1+idx.length;
-  const marca=(m,i)=>(m&(1<<i))?'<td>✓</td>':'<td class="na">–</td>';
-  const secao=(titulo,ls)=>{
-    if(!ls.length)return '';
-    let html=`<tr class="grp"><td colspan="${ncol}">${_esc(titulo)}</td></tr>`,cur=null;
-    ls.forEach(r=>{
-      if(r[0]!==cur){cur=r[0];html+=`<tr class="cid"><td colspan="${ncol}">${_esc(_tc(r[0]))}</td></tr>`;}
-      html+=`<tr><td>${_esc(_tc(r[1]))}</td>`+idx.map(i=>marca(r[2],i)).join('')+'</tr>';
-    });
-    return html;
-  };
-  const body=secao(praca,naPraca)+secao(naPraca.length?'Demais cidades do estado':'Rede do estado',noEstado);
-  const n=naPraca.length+noEstado.length;
-  const th=idx.map(i=>`<th>${LAB_COLS[i]}</th>`).join('');
-  return `<div class="fd-sec">Laboratórios — destaques da rede (${n} unidade${n>1?'s':''})</div>
-    <div class="fd-note">Rede própria e credenciada de laboratórios do material NotreDame Saúde
-      (${meta.uf==='SP'?'Região Metropolitana de São Paulo e interior':'Rio de Janeiro'}),
-      vigência ${LAB_VIG}. As cidades de <b>${_esc(praca)}</b> vêm primeiro.
-      Só os produtos desta proposta. Legenda: <b>✓</b> credenciado para o produto · <b>–</b> não credenciado.
-      As informações estão sujeitas a alteração; consulte os canais oficiais da operadora.</div>
-    <table class="fd-nd fd-lab"><thead><tr><th>Laboratório</th>${th}</tr></thead><tbody>${body}</tbody></table>`;
+/* ===================== LABORATÓRIOS — 2ª versão (16/12/2026) ==============
+   A 1ª versão saía do material comercial "Conheça os destaques da Rede" da
+   NotreDame (bloco LAB_INI/LAB_FIM, transcrito pelo build_labs.py). Esse
+   material tem CINCO colunas, todas da linha Tradicional — Advance 600/700,
+   Premium 900, Premium 900 Care e Infinity 100. Prata, Ouro e Diamante não
+   aparecem nele: procurei as três palavras nos dois PDFs (SP, 8 páginas; RJ,
+   4) e não há nenhuma ocorrência.
+   Resultado: numa proposta de Ouro Max + Diamante Max + Infinity, os dois
+   primeiros não achavam coluna no de-para e eram descartados em SILÊNCIO — o
+   folder saía com uma coluna só e dava a entender que a linha Metais não tem
+   laboratório. Foi o folder que o usuário mandou em 16/12.
+   A 2ª versão lê o mesmo Dash Rede Full que já monta a tabela de hospitais,
+   onde a linha Metais tem código próprio (PTA, PTMA, ORA, ORMA, DIA, DIMA).
+   O arquivo é o rede_full_labs.json, que o build_rede_full.py já gerava desde
+   21/10 e que nunca tinha sido usado nem publicado.
+   LABORATÓRIO aqui é a unidade que, nos planos cotados, faz SADT e NÃO é
+   consultório/clínica (bit 16 ligado, bit 8 desligado) — o arquivo já exclui
+   hospital. O critério foi conferido contra o material: Delboni, Fleury, Alta
+   Diagnóstico, Cimerman, Notrelabs, Isa Home Lab, Bio Campos e Endoplus
+   entram todos por ele.
+   O bloco LAB_INI/LAB_FIM continua no arquivo porque o build_labs.py escreve
+   nele pelos marcadores, mas o folder não o usa mais. */
+const RF_LAB=16, RF_CLIN=8;
+function ensureRedeLabs(){return (REDE_LABS&&REDE_LABS.labs)?Promise.resolve(true)
+  :_fetchJson('rede_full_labs.json',d=>{REDE_LABS=d;});}
+async function folderLabs(cols){
+  if(!await ensureRedeFull())return '';   /* o de-para plano->código mora nele */
+  if(!await ensureRedeLabs())return '';
+  const hc=cols.map(c=>({c,k:rfKey(c)})).filter(x=>x.k);
+  if(!hc.length)return '';
+  const pr=rfPraca(hc[0].c); if(!pr)return '';
+  const cid=new Set(pr.cidades), uf=pr.uf;
+  /* Só as cidades da praça. A tabela de hospitais cai para o estado inteiro
+     quando a praça tem menos de 15 unidades, porque hospital é escasso; aqui
+     a praça mais magra (Mogi das Cruzes) já tem 30 laboratórios e SP / RMSP
+     tem 387, então puxar o estado só faria o PDF crescer. */
+  const ehLab=u=>hc.every(x=>!((u.p[x.k]||0)&RF_CLIN))&&hc.some(x=>(u.p[x.k]||0)&RF_LAB);
+  let lista=REDE_LABS.labs.filter(u=>u.u===uf&&cid.has(u.c)&&ehLab(u));
+  if(!lista.length)return '';
+  lista.sort((a,b)=>(a.c===pr.sede?0:1)-(b.c===pr.sede?0:1)||a.c.localeCompare(b.c)
+                   ||(a.b||'').localeCompare(b.b||'')||a.n.localeCompare(b.n));
+  const ncol=2+hc.length;
+  let body='',cur=null;
+  lista.forEach(u=>{
+    if(u.c!==cur){cur=u.c;body+=`<tr class="used"><td colspan="${ncol}">${_esc(_tc(u.c))}</td></tr>`;}
+    body+=`<tr><td>${_esc(_tc(u.n))}</td><td>${u.b?_esc(_tc(u.b)):'—'}</td>`
+         +hc.map(x=>((u.p[x.k]||0)&RF_LAB)?'<td class="fd-cov">✓</td>'
+                                          :'<td class="fd-cov no">—</td>').join('')+'</tr>';
+  });
+  const head=`<tr><th>Laboratório</th><th>Bairro</th>`+hc.map(x=>`<th>${x.c.label}</th>`).join('')+`</tr>`;
+  const n=lista.length;
+  return `<div class="fd-sec">Laboratórios e exames — ${n} unidade${n>1?'s':''}</div>
+    <div class="fd-note">Unidades de laboratório e exames credenciadas para o(s) plano(s) cotado(s)
+      em <b>${_esc(hc[0].c.praca||'SP / RMSP')}</b>.
+      Legenda: <b>✓</b> credenciado para aquele plano · <b>—</b> não credenciado.
+      Fonte: rede credenciada vigente (Rede Full). Pode haver unidades não listadas e a rede
+      está sujeita a alteração; consulte os canais oficiais da operadora.</div>
+    <table class="fd-tbl fd-rede"><thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
 
 /* ============ REDE FIEL AO DASH REDE FULL (V4) ============================
@@ -2541,7 +2540,7 @@ function folderLabs(sel){
 
    O build também gera um rede_full_labs.json com os laboratórios, mas ele NÃO
    é carregado aqui: por ora o folder traz só internação/PS/maternidade.      */
-let REDE_FULL=null;
+let REDE_FULL=null,REDE_LABS=null;
 /* Em falha NÃO guarda `false`: se guardasse, uma oscilação de rede derrubava a
    seção de rede do folder até o vendedor recarregar a página, porque o estado
    "deu erro" era indistinguível de "já carregou". Volta para null e a próxima
